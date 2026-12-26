@@ -285,6 +285,7 @@ class SmoothCat(QWidget):
         self.dot_color = self.prefs["dot_color"]
         self.cursor_color: str | None = None  # colour the live cursor icon was drawn with
         self.game_kind: str | None = None      # currently applied: None / "hide" / "nap"
+        self.nap_running = False               # nap: cat is still running to the spot (full fps)
         self._game_hits = 0                    # consecutive fullscreen detections
         self.cat_dragging = False              # dragging the sleeping cat (nap mode)
         self._hit_down = False                 # left button held on the cat's hit window
@@ -592,6 +593,9 @@ class SmoothCat(QWidget):
             self._cat_pos = None
             self._nap_dragged = False
             self._nap_off = (0.0, 0.0)
+            # keep the normal frame rate while the cat runs over; the worker's
+            # "napstay" status drops it to the 30 fps sleep cadence on arrival
+            self.nap_running = True
             self._next = time.perf_counter()
             try:
                 self.engine.start_nap(*self._nap_spot())
@@ -605,6 +609,7 @@ class SmoothCat(QWidget):
         if kind is None:
             return
         self.game_kind = None
+        self.nap_running = False
         self.cat_dragging = False
         self._hit_down = False
         self._hit_latch = False
@@ -783,6 +788,8 @@ class SmoothCat(QWidget):
         if message == "drawn":
             self.drawn = True
             self.apply_cursor()
+        elif message == "napstay":
+            self.nap_running = False
         elif message.startswith("fps "):
             suffix = ("游戏模式 · " + GAME_LABELS.get(self.game_kind, "")) if self.game_kind else self.preset
             self.tray.setToolTip(f"{APP_NAME} v{APP_VERSION} · " + message + " · " + suffix)
@@ -1033,8 +1040,10 @@ class SmoothCat(QWidget):
             return
         now = time.perf_counter()
         # A napping cat only breathes: 30 fps is indistinguishable and leaves
-        # the CPU to the game.
-        per = self._period if self.game_kind != "nap" else max(self._period, 1.0 / 30.0)
+        # the CPU to the game.  While it is still running to its spot keep the
+        # full frame rate so the run looks smooth; "napstay" ends that.
+        per = self._period if (self.game_kind != "nap" or self.nap_running) \
+            else max(self._period, 1.0 / 30.0)
         self._next += per
         # Always leave V8 a sliver of the interval to compute the queued frame;
         # starting the next tick immediately starves the worker and collapses
@@ -1105,6 +1114,7 @@ class SmoothCat(QWidget):
                 self._cat_pos = None
                 self.cat_dragging = False
                 self._nap_off = (0.0, 0.0)
+                self.nap_running = True
                 self.engine.start_nap(*self._nap_spot())
             elif self.game_kind == "hide":
                 self.engine.stop_cat()

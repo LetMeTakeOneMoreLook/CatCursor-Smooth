@@ -185,6 +185,23 @@ def main():
         check("nap: cat ran to the bottom-right spot and fell asleep",
               r.get("state") == "sleep" and (r.get("x") or 0) > 2200 and (r.get("y") or 0) > 1150,
               f"x={r.get('x')} y={r.get('y')} state={r.get('state')}")
+        # Regression: re-entering nap after switching back into a game used to
+        # trigger the original controller's pointer-jump dash (up to 9000 px/s),
+        # blinking the cat to the right side.  The diag rows sampled during the
+        # run phase must show a steady multi-second run with small per-row steps.
+        run_rows = [row for row in rows()
+                    if row.get("game") == "nap"
+                    and (row.get("nap") or {}).get("phase") == "run"]
+        if len(run_rows) >= 3:
+            run_span = run_rows[-1]["t"] - run_rows[0]["t"]
+            max_step = max(((b["x"] - a["x"]) ** 2 + (b["y"] - a["y"]) ** 2) ** 0.5
+                           for a, b in zip(run_rows, run_rows[1:]))
+            start_x = run_rows[0]["x"]
+        else:
+            run_span, max_step, start_x = 0.0, 9999.0, 0.0
+        check("nap: actually runs over smoothly instead of dashing",
+              run_span >= 1.2 and max_step < 100 and start_x < 1500,
+              f"run={run_span:.2f}s max_step={max_step:.1f}px rows={len(run_rows)}")
 
         # drag the sleeping cat: the cat must follow the real pointer delta
         cx, cy = float(r["x"]), float(r["y"])

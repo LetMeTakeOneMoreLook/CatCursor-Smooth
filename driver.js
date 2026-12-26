@@ -46,18 +46,34 @@ let lookTheta = 0, faceYaw = 0, gazeK = 0, hookU = 0, lookU = 0, awayK = 0;
 // it. The cat runs to a resting spot on its own, sits, lies down and sleeps
 // there. Pressing on the sleeping cat lets the player drag it: the drawn cat is
 // shifted by an offset (the controller itself keeps sleeping in place).
-const NAP = { stopPx: 60 };
-const nap = { active: false, phase: 'off', tx: 0, ty: 0, ox: 0, oy: 0, dragging: false, st: '' };
+const NAP = {
+    stopPx: 60,
+    // The original controller dashes at up to 9000 px/s whenever the pointer
+    // "jumps" more than jumpPx (150 px) after a pause (wA.jumpPx -> kq()).
+    // Entering nap after alt-tabbing back into a game did exactly that: the
+    // target snapped from the old pointer spot to the distant nap spot, so
+    // the cat blinked to the right side of the screen.  Instead we move a
+    // lure point toward the spot at a steady screen speed and feed that to
+    // the controller every tick; the cat follows it in its normal run gait.
+    lureSpeed: 620,
+    lureStepMax: 40     // px per tick window (safety: always below jumpPx)
+};
+const nap = {
+    active: false, phase: 'off', tx: 0, ty: 0, ox: 0, oy: 0,
+    dragging: false, st: '', lx: 0, ly: 0
+};
 let napBase = { x: 0, y: 0 };
 
 function startNap(x, y) {
     if (held) releaseYarn(performance.now());
     resetRitual();
     window.__ritual = null;
+    let spawned = false;
     if (!cat) {
         cat = CatController.create({ x, y, scale: 0.78 });
         cat.setBounds(innerWidth, innerHeight);
         last = performance.now() - 16;
+        spawned = true;
     }
     nap.active = true;
     nap.phase = 'run';
@@ -65,6 +81,20 @@ function startNap(x, y) {
     nap.ty = y;
     nap.ox = nap.oy = 0;
     nap.dragging = false;
+    // Start the lure where the cat last saw the pointer (lastMove), not at
+    // the distant spot: a first pointerMove straight to the spot would be a
+    // >150 px jump and still trigger the original dash.  Clamp the same way
+    // the controller clamps pointer input so the first step is <= lureStepMax.
+    if (!spawned && lastMove) {
+        nap.lx = clamp(lastMove.x, 0, innerWidth);
+        nap.ly = clamp(lastMove.y, 0, innerHeight);
+    } else if (!spawned && window.__lastPose) {
+        nap.lx = clamp(window.__lastPose.x, 0, innerWidth);
+        nap.ly = clamp(window.__lastPose.y, 0, innerHeight);
+    } else {
+        nap.lx = x;
+        nap.ly = y;
+    }
 }
 
 function endNap() {
@@ -72,10 +102,18 @@ function endNap() {
     stopCat();
 }
 
+function napStay() {
+    if (nap.phase === 'stay') return;
+    nap.phase = 'stay';
+    // Tell the host the cat has arrived: it can drop from the full frame rate
+    // used while running back to the 30 fps nap cadence.
+    webkit.messageHandlers.status.postMessage('napstay');
+}
+
 function napGrab() {
     if (!nap.active || nap.dragging) return;
     nap.dragging = true;
-    nap.phase = 'stay';
+    napStay();
     // Halt the cat only if it is still up and about; a cat that is already
     // sitting or asleep must not be poked (a tiny pointer nudge wakes sleepers).
     if (cat && (nap.st === 'walk' || nap.st === 'run' || nap.st === 'idle')) {
@@ -249,13 +287,23 @@ function tick(now) {
         napBase.x = p.x;
         napBase.y = p.y;
         if (nap.phase === 'run' && !nap.dragging) {
-            // Keep luring the cat toward the spot until it is close; once it
-            // arrives, stop feeding the pointer so the official stop timer can
-            // sit -> lieDown -> sleep on its own.
+            // Walk the lure toward the spot at a steady pace, capped per tick
+            // so an unusually long frame (dt is capped at 50 ms anyway) can
+            // never turn into a pointer jump.  The cat chases the lure with
+            // its normal follow logic, which shows the run gait all the way.
+            const dx = nap.tx - nap.lx, dy = nap.ty - nap.ly;
+            const ld = Math.hypot(dx, dy);
+            if (ld > 0.01) {
+                const step = Math.min(ld, NAP.lureSpeed * dt, NAP.lureStepMax);
+                nap.lx += dx / ld * step;
+                nap.ly += dy / ld * step;
+            }
+            // Once close to the real spot, stop feeding the pointer so the
+            // official stop timer can sit -> lieDown -> sleep on its own.
             if (Math.hypot(p.x - nap.tx, p.y - nap.ty) > NAP.stopPx) {
-                cat.pointerMove(nap.tx, nap.ty, now);
+                cat.pointerMove(nap.lx, nap.ly, now);
             } else {
-                nap.phase = 'stay';
+                napStay();
             }
         }
         p.x += nap.ox;
@@ -263,7 +311,8 @@ function tick(now) {
         window.__nap = {
             active: true, phase: nap.phase, dragging: nap.dragging,
             ox: +nap.ox.toFixed(1), oy: +nap.oy.toFixed(1),
-            tx: nap.tx, ty: nap.ty
+            tx: nap.tx, ty: nap.ty,
+            lx: +nap.lx.toFixed(1), ly: +nap.ly.toFixed(1)
         };
     } else {
         runIdleRitual(now, p, dt);
@@ -314,6 +363,7 @@ function stopCat() {
     nap.phase = 'off';
     nap.dragging = false;
     nap.ox = nap.oy = 0;
+    nap.lx = nap.ly = 0;
     window.__nap = null;
     resetRitual();
     window.__ritual = null;

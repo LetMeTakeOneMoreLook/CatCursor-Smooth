@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import ctypes
 import sys
+import time
 from collections import Counter
 from ctypes import wintypes
 
@@ -463,16 +464,30 @@ def test_game_mode(qapp: QApplication) -> None:
     e.start_nap(TX, TY)
     states, nap = [], None
     first = (px, py)
-    for _ in range(660):                      # 5.5 s
+    lastx, lasty = px, py
+    max_step = 0.0
+    stay_s = None
+    for i in range(900):                      # 7.5 s at 120 fps
         t += dt
         e.write_frame(t, [])
         px, py, _ = e.read_frame()
+        max_step = max(max_step, ((px - lastx) ** 2 + (py - lasty) ** 2) ** 0.5)
+        lastx, lasty = px, py
         st = e.state()
         states.append(st.get("state"))
         nap = st.get("nap")
+        if stay_s is None and nap and nap.get("phase") == "stay":
+            stay_s = (i + 1) * dt / 1000.0
     check("game nap: runs from the pointer to the spot",
           abs(px - first[0]) > 500 and abs(px - TX) < 80 and abs(py - TY) < 80,
           f"start={first[0]:.0f},{first[1]:.0f} end={px:.0f},{py:.0f}")
+    # Regression: entering nap after alt-tabbing back into a game used to feed
+    # the distant spot to the original controller in one pointerMove, tripping
+    # its >150 px "pointer jump" dash (up to 9000 px/s) and blinking the cat to
+    # the right side.  With the advancing lure it runs over instead.
+    check("game nap: runs to the spot smoothly, no pointer-jump dash",
+          max_step < 12.0 and stay_s is not None and 1.2 <= stay_s <= 4.5,
+          f"max_step={max_step:.1f}px stay_at={stay_s}")
     check("game nap: sits, lies down and sleeps at the spot",
           "sit" in states and "lieDown" in states and states[-1] == "sleep", str(states[-1]))
     check("game nap: idle ritual is skipped while napping",
@@ -615,6 +630,26 @@ def test_game_mode(qapp: QApplication) -> None:
     check("game mode: three choices, default 关闭",
           [k for _l, k in host.GAME_MODES] == ["off", "hide", "nap"]
           and host.GAME_MODES[0][0] == "关闭", str(host.GAME_MODES))
+
+    # Running to the nap spot keeps the full frame rate; once the worker reports
+    # "napstay" the host drops to the 30 fps sleep cadence (saves CPU in-game).
+    delays: list[int] = []
+    sched = SimpleNamespace(
+        paused=False, closing=False, game_kind="nap", nap_running=True,
+        _period=1.0 / 120.0, _next=0.0, _last_delay=0, fps=120,
+        timer=SimpleNamespace(start=lambda ms: delays.append(ms)),
+    )
+    sched._schedule_next = lambda: host.SmoothCat._schedule_next(sched)
+    sched._next = time.perf_counter()
+    sched._schedule_next()
+    run_delay = delays[-1]
+    host.SmoothCat.on_status(sched, "napstay")
+    sched._next = time.perf_counter()
+    sched._schedule_next()
+    sleep_delay = delays[-1]
+    check("game nap: full frame rate while running, 30 fps after napstay",
+          (not sched.nap_running) and 2 <= run_delay <= 14 and sleep_delay >= 28,
+          f"running={run_delay}ms sleeping={sleep_delay}ms nap_running={sched.nap_running}")
 
     # Elevated foreground games (e.g. 鸣潮 launched as administrator): UIPI
     # makes GetAsyncKeyState return 0 for our normal-privilege process, so the
