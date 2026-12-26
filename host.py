@@ -455,7 +455,7 @@ class SmoothCat(QWidget):
         self.startup_action.triggered.connect(self.set_autostart)
         menu.addAction(self.startup_action)
         menu.addSeparator()
-        self.pause_action = QAction("暂停并恢复系统指针", menu)
+        self.pause_action = QAction("暂停/恢复", menu)
         self.pause_action.triggered.connect(self.toggle_pause)
         menu.addAction(self.pause_action)
         menu.addAction("恢复系统指针", self.restore_cursor)
