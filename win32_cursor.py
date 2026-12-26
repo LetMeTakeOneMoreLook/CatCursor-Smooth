@@ -251,8 +251,20 @@ class MouseHook:
         self.events.clear()
 
 
+_cursor_watchdog: subprocess.Popen | None = None
+
+
 def start_watchdog(main_pid: int) -> None:
-    """Spawn a detached guard that restores cursors if the main process dies."""
+    """Spawn a detached guard that restores cursors if the main process dies.
+
+    Idempotent: the guard lives until the main process exits, so there is no
+    reason to start a second one.  apply_cursor() calls this again whenever the
+    cursor is re-installed after a pause or a game-mode round trip; without
+    the guard every round trip left another ~35 MB watchdog behind.
+    """
+    global _cursor_watchdog
+    if _cursor_watchdog is not None and _cursor_watchdog.poll() is None:
+        return
     if getattr(sys, "frozen", False):
         exe = sys.executable
         args = [exe, "--watchdog", str(main_pid)]
@@ -263,7 +275,7 @@ def start_watchdog(main_pid: int) -> None:
     detached = 0x00000008 | 0x00000200  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
     try:
         flags = detached | getattr(subprocess, "CREATE_NO_WINDOW", 0)
-        subprocess.Popen(
+        _cursor_watchdog = subprocess.Popen(
             args,
             creationflags=flags,
             close_fds=True,

@@ -651,6 +651,34 @@ def test_game_mode(qapp: QApplication) -> None:
           (not sched.nap_running) and 2 <= run_delay <= 14 and sleep_delay >= 28,
           f"running={run_delay}ms sleeping={sleep_delay}ms nap_running={sched.nap_running}")
 
+    # A pause or a game-mode round trip re-installs the cursor (apply_cursor ->
+    # start_watchdog); only one guard process may ever be spawned while alive.
+    import win32_cursor as wc
+    spawned: list = []
+
+    class _FakePopen:
+        def __init__(self, *a, **k):
+            self.dead = False
+            spawned.append(self)
+
+        def poll(self):
+            return 0 if self.dead else None
+
+    saved_popen, saved_wd = wc.subprocess.Popen, wc._cursor_watchdog
+    try:
+        wc.subprocess.Popen = _FakePopen
+        wc._cursor_watchdog = None
+        wc.start_watchdog(123)
+        wc.start_watchdog(123)
+        once = len(spawned) == 1
+        spawned[0].dead = True
+        wc.start_watchdog(123)
+        again = len(spawned) == 2
+    finally:
+        wc.subprocess.Popen, wc._cursor_watchdog = saved_popen, saved_wd
+    check("watchdog: one guard per process, respawned only if it died",
+          once and again, f"spawned={len(spawned)}")
+
     # Elevated foreground games (e.g. 鸣潮 launched as administrator): UIPI
     # makes GetAsyncKeyState return 0 for our normal-privilege process, so the
     # press/release must also come from messages on the cat's own hit window.

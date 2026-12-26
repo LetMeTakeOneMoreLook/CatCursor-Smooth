@@ -1,7 +1,7 @@
 @echo off
 cd /d "%~dp0"
 python -m PyInstaller --noconfirm --onedir --windowed --name CatCursorSmooth ^
-  --distpath "release27" --workpath "build_tmp" ^
+  --distpath "release28" --workpath "build_tmp" ^
   --hidden-import win32_cursor --hidden-import orjson --hidden-import game_detect ^
   --version-file "version_info.txt" ^
   host.py ^
@@ -14,7 +14,7 @@ python -m PyInstaller --noconfirm --onedir --windowed --name CatCursorSmooth ^
   --add-data "app.ico;."
 if errorlevel 1 exit /b 1
 for /f "delims=" %%i in ('where node') do (
-  copy /Y "%%i" "release27\CatCursorSmooth\_internal\node.exe" >nul
+  copy /Y "%%i" "release28\CatCursorSmooth\_internal\node.exe" >nul
   goto :copied
 )
 :copied
