@@ -1,0 +1,34 @@
+# Build artefacts (PyInstaller output)
+release*/
+build_tmp/
+build/
+dist/
+*.spec
+__pycache__/
+*.pyc
+
+# Packaged / deployed copies
+CatCursorSmooth-Fixed/
+
+# Test & run logs and generated screenshots
+*.log
+diag_*.jsonl
+stats_*.jsonl
+selftest_*.png
+exe_*.png
+_bin/
+_bin*/
+_e2e_bin/
+_exe_e2e_data/
+_smoke_data/
+_e2e_*/
+*_probe*.py
+_probe*.js
+
+# WorkBuddy project data
+.workbuddy/
+
+# OS cruft
+Thumbs.db
+desktop.ini
+.DS_Store
