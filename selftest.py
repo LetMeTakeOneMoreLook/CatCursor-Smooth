@@ -520,14 +520,45 @@ def test_game_mode(qapp: QApplication) -> None:
     check("game nap: stays where it was dropped", abs(ax2 - ax) < 1 and abs(ay2 - ay) < 1,
           f"{ax2:.1f},{ay2:.1f}")
 
+    # Regression: leaving a game used to destroy the cat (stop_cat), so the
+    # first desktop input spawned a fresh cat right at the pointer and the
+    # sleeper blinked next to it.  Now the cat stays where it was drawn and
+    # runs to the real pointer through the same lure as the trip to the nap
+    # spot; the leftover drag offset must dissolve instead of snapping back.
+    dropped = (ax2, ay2)
     e.end_nap()
-    for _ in range(90):
+    PX, PY = 600.0, 500.0
+    wake_first = None
+    wake_steps: list[float] = []
+    wake_at = None
+    wake_max = 0.0
+    lx, ly = ax2, ay2
+    for i in range(720):                      # up to 6 s at 120 fps
         t += dt
-        e.write_frame(t, [(600.0, 500.0, "black", 0.78)])
+        e.write_frame(t, [(PX, PY, "black", 0.78)])
         px, py, _ = e.read_frame()
-    st = e.state()
+        st = e.state()
+        if wake_first is None:
+            wake_first = (px, py)
+        if st.get("nap") is not None:
+            step = ((px - lx) ** 2 + (py - ly) ** 2) ** 0.5
+            wake_steps.append(step)
+            wake_max = max(wake_max, step)
+        elif wake_at is None:
+            wake_at = (i + 1) * dt / 1000.0
+        lx, ly = px, py
+        if wake_at is not None and i * dt / 1000.0 > wake_at + 0.4:
+            break
+    check("game nap: leaving game mode keeps the cat at its dropped spot (no teleport to pointer)",
+          wake_first is not None
+          and ((wake_first[0] - dropped[0]) ** 2 + (wake_first[1] - dropped[1]) ** 2) ** 0.5 < 15
+          and ((wake_first[0] - PX) ** 2 + (wake_first[1] - PY) ** 2) ** 0.5 > 500,
+          f"dropped=({dropped[0]:.0f},{dropped[1]:.0f}) first=({wake_first[0]:.0f},{wake_first[1]:.0f})")
+    check("game nap: wakes and runs over to the pointer smoothly, no pointer-jump dash",
+          wake_at is not None and 2.0 <= wake_at <= 4.6 and wake_max < 12.0,
+          f"wake={wake_at}s max_step={wake_max:.1f}px frames={len(wake_steps)}")
     check("game nap: resumes chasing the pointer after leaving game mode",
-          abs(px - 600) < 80 and abs(py - 500) < 80 and st.get("nap") is None,
+          abs(px - PX) < 80 and abs(py - PY) < 80 and st.get("nap") is None,
           f"pos={px:.0f},{py:.0f} nap={st.get('nap')}")
     e.close()
 
@@ -598,7 +629,10 @@ def test_game_mode(qapp: QApplication) -> None:
         check("game nap: leaving game mode keeps the old footprint for clearing",
               kept and stub.game_kind is None and hit.hidden, str(stub.prev_cat))
 
-        for _ in range(4):
+        # The cat is no longer destroyed on leaving nap, it wakes up and runs
+        # away from the spot: give it time to reach the pointer at (100, 100)
+        # so the new footprint is clear of the old nap spot before compositing.
+        for _ in range(170):
             t2 += dt
             e2.write_frame(t2, [(100.0, 100.0, "black", 0.78)])
         new_px, new_py, new_cmds = e2.read_frame()
@@ -636,8 +670,8 @@ def test_game_mode(qapp: QApplication) -> None:
     delays: list[int] = []
     sched = SimpleNamespace(
         paused=False, closing=False, game_kind="nap", nap_running=True,
-        _period=1.0 / 120.0, _next=0.0, _last_delay=0, fps=120,
-        timer=SimpleNamespace(start=lambda ms: delays.append(ms)),
+        cat_dragging=False, _period=1.0 / 120.0, _next=0.0, _last_delay=0,
+        fps=120, timer=SimpleNamespace(start=lambda ms: delays.append(ms)),
     )
     sched._schedule_next = lambda: host.SmoothCat._schedule_next(sched)
     sched._next = time.perf_counter()
@@ -650,6 +684,65 @@ def test_game_mode(qapp: QApplication) -> None:
     check("game nap: full frame rate while running, 30 fps after napstay",
           (not sched.nap_running) and 2 <= run_delay <= 14 and sleep_delay >= 28,
           f"running={run_delay}ms sleeping={sleep_delay}ms nap_running={sched.nap_running}")
+    # Dragging the sleeping cat is a direct manipulation: use the chosen rate
+    # there too (only idle sleeping breathes at 30 fps).
+    sched.cat_dragging = True
+    sched._next = time.perf_counter()
+    sched._schedule_next()
+    drag_delay = delays[-1]
+    check("game nap: dragging the sleeper uses the chosen frame rate",
+          2 <= drag_delay <= 14, f"drag={drag_delay}ms")
+
+    # Frame-rate presets must not change the run: the lure speed is dt-based,
+    # so the same distance takes the same time at 60 and 240 fps; higher rates
+    # only shrink the per-frame step.
+    def _travel(fps: int):
+        d = 1000.0 / fps
+        e3 = CatEngine(2560, 1440)
+        e3.set_preset("smooth")
+        tt = 1000.0
+        for _ in range(fps):
+            tt += d
+            e3.write_frame(tt, [(900.0, 700.0, "black", 0.78)])
+            px0, py0, _ = e3.read_frame()
+        e3.start_nap(2300.0, 1250.0)
+        sx, sy = px0, py0
+        entry_max = 0.0
+        entry_at = None
+        for i in range(fps * 6):
+            tt += d
+            e3.write_frame(tt, [])
+            px0, py0, _ = e3.read_frame()
+            entry_max = max(entry_max, ((px0 - sx) ** 2 + (py0 - sy) ** 2) ** 0.5)
+            sx, sy = px0, py0
+            st3 = e3.state()
+            if st3.get("nap") and st3["nap"].get("phase") == "stay":
+                entry_at = (i + 1) / fps
+                break
+        e3.end_nap()
+        wx0, wy0 = px0, py0
+        wake_max = 0.0
+        wake_at = None
+        for i in range(fps * 6):
+            tt += d
+            e3.write_frame(tt, [(500.0, 450.0, "black", 0.78)])
+            px0, py0, _ = e3.read_frame()
+            wake_max = max(wake_max, ((px0 - wx0) ** 2 + (py0 - wy0) ** 2) ** 0.5)
+            wx0, wy0 = px0, py0
+            if wake_at is None and e3.state().get("nap") is None:
+                wake_at = (i + 1) / fps
+        e3.close()
+        return entry_at, entry_max, wake_at, wake_max
+
+    s60, m60, w60, wm60 = _travel(60)
+    s240, m240, w240, wm240 = _travel(240)
+    check("game nap: run time is frame-rate independent (60 vs 240 fps)",
+          s60 is not None and s240 is not None and abs(s60 - s240) < 0.25
+          and w60 is not None and w240 is not None and abs(w60 - w240) < 0.35,
+          f"entry 60={s60} 240={s240} wake 60={w60} 240={w240}")
+    check("game nap: per-frame step just scales with the rate (no jumps)",
+          m60 < 14.0 and m240 < 5.0 and wm60 < 14.0 and wm240 < 5.0,
+          f"entry 60={m60:.1f} 240={m240:.1f} wake 60={wm60:.1f} 240={wm240:.1f}")
 
     # A pause or a game-mode round trip re-installs the cursor (apply_cursor ->
     # start_watchdog); only one guard process may ever be spawned while alive.

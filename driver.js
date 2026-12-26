@@ -60,7 +60,11 @@ const NAP = {
 };
 const nap = {
     active: false, phase: 'off', tx: 0, ty: 0, ox: 0, oy: 0,
-    dragging: false, st: '', lx: 0, ly: 0
+    dragging: false, st: '', lx: 0, ly: 0,
+    // wake phase: the lure only uses the real pointer once input() reports it
+    armed: false,
+    // visual drag offset decayed while the cat travels (see tick)
+    off0x: 0, off0y: 0, offT: 0, offR: 0
 };
 let napBase = { x: 0, y: 0 };
 
@@ -68,6 +72,18 @@ function startNap(x, y) {
     if (held) releaseYarn(performance.now());
     resetRitual();
     window.__ritual = null;
+    if (nap.active) {
+        // Re-entering nap while the cat is still running over or waking up:
+        // retarget the existing lure instead of re-seeding it from a stale
+        // pointer (that would look like a > jumpPx pointer jump to the
+        // controller and trigger its dash).
+        nap.phase = 'run';
+        nap.tx = x;
+        nap.ty = y;
+        nap.dragging = false;
+        nap.armed = false;
+        return;
+    }
     let spawned = false;
     if (!cat) {
         cat = CatController.create({ x, y, scale: 0.78 });
@@ -77,10 +93,13 @@ function startNap(x, y) {
     }
     nap.active = true;
     nap.phase = 'run';
+    nap.armed = false;
     nap.tx = x;
     nap.ty = y;
     nap.ox = nap.oy = 0;
     nap.dragging = false;
+    nap.off0x = nap.off0y = 0;
+    nap.offT = nap.offR = 0;
     // Start the lure where the cat last saw the pointer (lastMove), not at
     // the distant spot: a first pointerMove straight to the spot would be a
     // >150 px jump and still trigger the original dash.  Clamp the same way
@@ -98,8 +117,41 @@ function startNap(x, y) {
 }
 
 function endNap() {
-    if (!nap.active) return;
-    stopCat();
+    if (!nap.active || nap.phase === 'wake') return;
+    // Leaving game mode: keep the cat alive at the spot where it is drawn and
+    // let it run to the real pointer through the same lure used to reach the
+    // nap spot. Destroying the cat here made the first desktop input spawn a
+    // fresh one right at the pointer (the instant jump on switching back to
+    // the desktop); a direct pointerMove would trip the controller's >jumpPx
+    // dash just the same.  The real pointer arrives via input() and arms the
+    // handoff; until then the lure parks at its current point.
+    nap.phase = 'wake';
+    nap.dragging = false;
+    nap.armed = false;
+    nap.tx = nap.lx;
+    nap.ty = nap.ly;
+    // A dragged sleeper is drawn at anchor + offset.  Dissolve that visual
+    // offset while the cat travels so it starts exactly where the player left
+    // it and arrives with zero offset (at the pointer).
+    const od = Math.hypot(nap.ox, nap.oy);
+    nap.off0x = nap.ox;
+    nap.off0y = nap.oy;
+    nap.offT = nap.offR = od > 0.5 ? Math.max(0.35, od / NAP.lureSpeed) : 0;
+    if (!nap.offT) nap.ox = nap.oy = 0;
+}
+
+function finishWake() {
+    nap.active = false;
+    nap.phase = 'off';
+    nap.dragging = false;
+    nap.armed = false;
+    nap.ox = nap.oy = 0;
+    nap.off0x = nap.off0y = 0;
+    nap.offT = nap.offR = 0;
+    // The real pointer is where the lure just arrived: from here on the
+    // desktop input feeds the pointer directly again (small, fresh steps).
+    lastMove = { x: nap.tx, y: nap.ty };
+    window.__nap = null;
 }
 
 function napStay() {
@@ -286,11 +338,20 @@ function tick(now) {
         nap.st = p.state;
         napBase.x = p.x;
         napBase.y = p.y;
-        if (nap.phase === 'run' && !nap.dragging) {
-            // Walk the lure toward the spot at a steady pace, capped per tick
+        const moving = (nap.phase === 'run' || nap.phase === 'wake') && !nap.dragging;
+        if (moving) {
+            if (nap.offR > 0) {
+                nap.offR = Math.max(0, nap.offR - dt);
+                const k = nap.offR / nap.offT;
+                nap.ox = nap.off0x * k;
+                nap.oy = nap.off0y * k;
+            }
+            // Walk the lure toward the target at a steady pace, capped per tick
             // so an unusually long frame (dt is capped at 50 ms anyway) can
             // never turn into a pointer jump.  The cat chases the lure with
             // its normal follow logic, which shows the run gait all the way.
+            // Speed is dt-based, so every frame-rate preset covers the same
+            // distance in the same time; higher rates just refine the steps.
             const dx = nap.tx - nap.lx, dy = nap.ty - nap.ly;
             const ld = Math.hypot(dx, dy);
             if (ld > 0.01) {
@@ -298,22 +359,33 @@ function tick(now) {
                 nap.lx += dx / ld * step;
                 nap.ly += dy / ld * step;
             }
-            // Once close to the real spot, stop feeding the pointer so the
-            // official stop timer can sit -> lieDown -> sleep on its own.
-            if (Math.hypot(p.x - nap.tx, p.y - nap.ty) > NAP.stopPx) {
-                cat.pointerMove(nap.lx, nap.ly, now);
+            if (nap.phase === 'run') {
+                // Once close to the real spot, stop feeding the pointer so the
+                // official stop timer can sit -> lieDown -> sleep on its own.
+                if (Math.hypot(p.x - nap.tx, p.y - nap.ty) > NAP.stopPx) {
+                    cat.pointerMove(nap.lx, nap.ly, now);
+                } else {
+                    napStay();
+                }
             } else {
-                napStay();
+                // wake: keep feeding the lure every tick (it parks once it has
+                // reached the pointer) so the controller's pointer clock stays
+                // fresh; hand back to desktop input once the lure has caught
+                // the real pointer and any drag offset has dissolved.  From
+                // then on the controller already owns the right pointer target
+                // and keeps chasing it on its own, like normal desktop use.
+                cat.pointerMove(nap.lx, nap.ly, now);
+                if (nap.armed && ld <= 0.01 && nap.offR <= 0) finishWake();
             }
         }
         p.x += nap.ox;
         p.y += nap.oy;
-        window.__nap = {
+        window.__nap = nap.active ? {
             active: true, phase: nap.phase, dragging: nap.dragging,
             ox: +nap.ox.toFixed(1), oy: +nap.oy.toFixed(1),
             tx: nap.tx, ty: nap.ty,
             lx: +nap.lx.toFixed(1), ly: +nap.ly.toFixed(1)
-        };
+        } : null;
     } else {
         runIdleRitual(now, p, dt);
         window.__nap = null;
@@ -335,7 +407,18 @@ function tick(now) {
 }
 
 function input(x, y, coat, scale, action, dx, dy) {
-    if (nap.active) return;      // the pointer belongs to the game while napping
+    if (nap.active) {
+        // The pointer belongs to the game while napping.  Waking up after the
+        // game releases it is the one exception: the desktop input only tells
+        // the lure where the real pointer is; the cat still runs there at
+        // lureSpeed instead of being handed the distant pointer in one go.
+        if (nap.phase === 'wake' && isFinite(x) && isFinite(y)) {
+            nap.tx = clamp(x, 0, innerWidth);
+            nap.ty = clamp(y, 0, innerHeight);
+            nap.armed = true;
+        }
+        return;
+    }
     const now = performance.now();
     window.__lastAction = { type: action || 'move', x: x, y: y, dx: dx, dy: dy };
     CatRig.coat = coat;
@@ -362,7 +445,10 @@ function stopCat() {
     nap.active = false;
     nap.phase = 'off';
     nap.dragging = false;
+    nap.armed = false;
     nap.ox = nap.oy = 0;
+    nap.off0x = nap.off0y = 0;
+    nap.offT = nap.offR = 0;
     nap.lx = nap.ly = 0;
     window.__nap = null;
     resetRitual();

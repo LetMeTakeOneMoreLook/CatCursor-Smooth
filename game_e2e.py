@@ -238,11 +238,33 @@ def main():
               and abs(saved.get("nap_y", -1) - r3["y"]) < 3,
               f"nap=({saved.get('nap_x')},{saved.get('nap_y')})")
 
-        # close the game -> normal chase resumes
+        # close the game -> the cat wakes where it was dropped and runs over to
+        # the pointer (it used to be destroyed and respawn right at the pointer)
+        drop_x, drop_y = float(r3["x"]), float(r3["y"])
+        mark = len(rows())
         stop_game(game)
         game = None
         u.SetCursorPos(800, 650)
-        r4 = wait_for(lambda x: x.get("game") is None and x.get("nap") is None, 5)
+        r4 = wait_for(lambda x: x.get("game") is None and x.get("nap") is None, 8)
+        wake_rows = [row for row in rows()[mark:]
+                     if row.get("game") is None and row.get("nap") is not None]
+        if len(wake_rows) >= 3:
+            wake_span = wake_rows[-1]["t"] - wake_rows[0]["t"]
+            wake_max = max(((b["x"] - a["x"]) ** 2 + (b["y"] - a["y"]) ** 2) ** 0.5
+                           for a, b in zip(wake_rows, wake_rows[1:]))
+            wake_rate = max(((b["x"] - a["x"]) ** 2 + (b["y"] - a["y"]) ** 2) ** 0.5
+                            / max(1e-3, b["t"] - a["t"])
+                            for a, b in zip(wake_rows, wake_rows[1:]))
+            w0x, w0y = wake_rows[0]["x"], wake_rows[0]["y"]
+        else:
+            wake_span, wake_max, wake_rate, w0x, w0y = 0.0, 9999.0, 9999.0, 0.0, 0.0
+        check("nap: leaving the game keeps the cat at the dropped spot (no teleport)",
+              bool(wake_rows) and (wake_rows[0].get("nap") or {}).get("phase") == "wake"
+              and abs(w0x - drop_x) < 70 and abs(w0y - drop_y) < 70,
+              f"dropped=({drop_x:.0f},{drop_y:.0f}) first=({w0x:.0f},{w0y:.0f}) rows={len(wake_rows)}")
+        check("nap: wakes and runs over to the pointer smoothly, no dash",
+              wake_span >= 1.2 and wake_max < 160 and wake_rate < 1500,
+              f"wake={wake_span:.2f}s max_step={wake_max:.1f}px rate={wake_rate:.0f}px/s rows={len(wake_rows)}")
         time.sleep(1.2)
         r4 = rows()[-1]
         check("nap: back to normal chase after the game closes",

@@ -1040,9 +1040,12 @@ class SmoothCat(QWidget):
             return
         now = time.perf_counter()
         # A napping cat only breathes: 30 fps is indistinguishable and leaves
-        # the CPU to the game.  While it is still running to its spot keep the
-        # full frame rate so the run looks smooth; "napstay" ends that.
-        per = self._period if (self.game_kind != "nap" or self.nap_running) \
+        # the CPU to the game.  While it is still running to its spot (or
+        # running it back to the pointer after the game releases it) keep the
+        # full frame rate so the run looks smooth, and dragging the sleeper
+        # also uses the chosen rate; "napstay" ends the run budget.
+        per = self._period if (self.game_kind != "nap" or self.nap_running
+                               or self.cat_dragging) \
             else max(self._period, 1.0 / 30.0)
         self._next += per
         # Always leave V8 a sliver of the interval to compute the queued frame;
