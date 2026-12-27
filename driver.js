@@ -10,6 +10,19 @@ let frameCount = 0, started = 0, worst = 0;
 let yarn, held = false, released, gripTime, grabbed;
 const sin = Math.sin(CatRig.ELEVATION), cos = Math.cos(CatRig.ELEVATION);
 
+// Yarn chase: once the ball is thrown it rolls anywhere on the desktop, so the
+// cat leaves the pointer and runs after it. When the ball finishes fading out
+// (900 ms after release), a lure walks back to the live pointer at the same
+// steady pace used by the nap walk, so the cat returns smoothly without
+// tripping the controller's >150 px pointer-jump dash.
+const YARN_GONE_MS = 900;
+const yarnRun = {
+    active: false, phase: 'off',
+    lx: 0, ly: 0,       // lure currently fed to the controller
+    px: 0, py: 0,       // latest real pointer position
+    tx: 0, ty: 0        // current lure target (diagnostics)
+};
+
 // Idle ritual layered on top of the original cat: once the pointer stops and
 // the cat has sat down, it hooks the red dot with the right paw (twice),
 // rests seated for about four seconds, glances up at the player twice, then
@@ -70,6 +83,7 @@ let napBase = { x: 0, y: 0 };
 
 function startNap(x, y) {
     if (held) releaseYarn(performance.now());
+    cancelYarnRun();
     resetRitual();
     window.__ritual = null;
     if (nap.active) {
@@ -387,9 +401,17 @@ function tick(now) {
             lx: +nap.lx.toFixed(1), ly: +nap.ly.toFixed(1)
         } : null;
     } else {
-        runIdleRitual(now, p, dt);
+        if (yarnRun.active) runYarnChase(now, p, dt);
+        if (!yarnRun.active) runIdleRitual(now, p, dt);
+        else window.__ritual = null;
         window.__nap = null;
     }
+    window.__yarnRun = yarnRun.active ? {
+        active: true, phase: yarnRun.phase,
+        lx: +yarnRun.lx.toFixed(1), ly: +yarnRun.ly.toFixed(1),
+        px: +yarnRun.px.toFixed(1), py: +yarnRun.py.toFixed(1),
+        tx: +yarnRun.tx.toFixed(1), ty: +yarnRun.ty.toFixed(1)
+    } : null;
     window.__lastPos = [p.x, p.y];
     window.__lastPose = p;
     ctx.save();
@@ -428,12 +450,23 @@ function input(x, y, coat, scale, action, dx, dy) {
         last = now - 16;
     }
     cat.setScale(scale);
+    if (yarnRun.active) {
+        // The ball has left the paw: the cat is chasing it (or running back),
+        // so pointer motion only updates where "home" is for the return trip.
+        if (isFinite(x) && isFinite(y)) {
+            yarnRun.px = clamp(x, 0, innerWidth);
+            yarnRun.py = clamp(y, 0, innerHeight);
+        }
+        if (action === 'scroll') cat.scroll(dx, dy, now);
+        else if (action && action !== 'drag' && action !== 'drop') cat.press(action, x, y, now);
+        return;
+    }
     if (!lastMove || x !== lastMove.x || y !== lastMove.y) {
         cat.pointerMove(x, y, now);
         lastMove = { x, y };
     }
     if (action === 'drag' && !held) beginYarn(x, y, scale);
-    if (action === 'drop' && held) releaseYarn(now);
+    if (action === 'drop' && held) releaseYarn(now, x, y);
     if (action === 'drag' || action === 'drop') return;
     if (action === 'scroll') cat.scroll(dx, dy, now);
     else if (action) cat.press(action, x, y, now);
@@ -451,6 +484,7 @@ function stopCat() {
     nap.offT = nap.offR = 0;
     nap.lx = nap.ly = 0;
     window.__nap = null;
+    cancelYarnRun();
     resetRitual();
     window.__ritual = null;
     yarn = cat = lastMove = null;
@@ -458,6 +492,7 @@ function stopCat() {
 }
 
 function beginYarn(x, y, scale) {
+    cancelYarnRun();
     yarn = createYarn();
     yarn.bounds(0, innerWidth, 0, innerHeight, scale, true);
     const b = yarn.b;
@@ -472,7 +507,7 @@ function beginYarn(x, y, scale) {
     grabbed = cat.grab({ height: b.r * 1.45 / scale, dy: b.r * cos });
 }
 
-function releaseYarn(now) {
+function releaseYarn(now, px, py) {
     cat.drop();
     held = false;
     released = now;
@@ -481,6 +516,72 @@ function releaseYarn(now) {
     const factor = speed < 60 ? 0 : Math.min(1, 1100 / speed);
     b.vx *= factor;
     b.vz *= factor;
+    if (!nap.active) {
+        const sx = isFinite(px) ? px : (lastMove ? lastMove.x : b.x);
+        const sy = isFinite(py) ? py : (lastMove ? lastMove.y : b.z * sin);
+        yarnRun.active = true;
+        yarnRun.phase = 'chase';
+        yarnRun.lx = yarnRun.px = yarnRun.tx = clamp(sx, 0, innerWidth);
+        yarnRun.ly = yarnRun.py = yarnRun.ty = clamp(sy, 0, innerHeight);
+    }
+}
+
+function cancelYarnRun() {
+    yarnRun.active = false;
+    yarnRun.phase = 'off';
+    window.__yarnRun = null;
+}
+
+function beginYarnReturn() {
+    if (!yarnRun.active || yarnRun.phase === 'return') return;
+    yarnRun.phase = 'return';
+}
+
+function finishYarnRun() {
+    yarnRun.active = false;
+    yarnRun.phase = 'off';
+    // The controller's pointer target is now the real pointer; resume normal
+    // desktop pointer input from the exact spot the lure just reached.
+    lastMove = { x: yarnRun.px, y: yarnRun.py };
+    window.__yarnRun = null;
+}
+
+function runYarnChase(now, p, dt) {
+    if (!yarnRun.active) return;
+    if (yarnRun.phase === 'chase') {
+        if (!yarn) {
+            beginYarnReturn();               // faded out on the previous tick
+        } else {
+            const b = yarn.b;
+            const tx = clamp(b.x, 0, innerWidth);
+            const ty = clamp(b.z * sin, 0, innerHeight);   // ball's ground shadow
+            yarnRun.tx = tx; yarnRun.ty = ty;
+            let dx = tx - yarnRun.lx, dy = ty - yarnRun.ly;
+            const d = Math.hypot(dx, dy);
+            // Ball speed is bounded and dt <= 50 ms; the cap only guards
+            // against an unexpected coordinate jump (> jumpPx).
+            if (d > 90) { dx *= 90 / d; dy *= 90 / d; }
+            yarnRun.lx += dx; yarnRun.ly += dy;
+            cat.pointerMove(yarnRun.lx, yarnRun.ly, now);
+            return;
+        }
+    }
+    const tx = clamp(yarnRun.px, 0, innerWidth);
+    const ty = clamp(yarnRun.py, 0, innerHeight);
+    yarnRun.tx = tx; yarnRun.ty = ty;
+    const dx = tx - yarnRun.lx, dy = ty - yarnRun.ly;
+    const d = Math.hypot(dx, dy);
+    if (d > 0.01) {
+        const step = Math.min(d, NAP.lureSpeed * dt, NAP.lureStepMax);
+        yarnRun.lx += dx / d * step;
+        yarnRun.ly += dy / d * step;
+        cat.pointerMove(yarnRun.lx, yarnRun.ly, now);
+        if (step >= d) finishYarnRun();
+    } else {
+        yarnRun.lx = tx; yarnRun.ly = ty;
+        cat.pointerMove(tx, ty, now);
+        finishYarnRun();
+    }
 }
 
 function yarnRect() {
@@ -516,14 +617,15 @@ function drawYarn(p, dt, now) {
         const ty = y + g * ((p.grip?.y || 0) + Math.cos(angle) * b.r * .85 * sin - y);
         const blend = Math.max(1 - Math.exp(-dt / .035), Math.min(1, gripTime / .3));
         yarn.carry(b.x + (tx - b.x) * blend, b.z + (ty / sin - b.z) * blend, dt);
-    } else if (now - released >= 900) {
+    } else if (now - released >= YARN_GONE_MS) {
         yarn = null;
+        beginYarnReturn();
         return;
     }
     yarn.step(dt, held);
     brush.save();
     // Official desktop.js fades the ball layer out over its last 500 ms.
-    brush.globalAlpha = held ? 1 : Math.max(0, Math.min(1, (900 - now + released) / 500));
+    brush.globalAlpha = held ? 1 : Math.max(0, Math.min(1, (YARN_GONE_MS - now + released) / 500));
     yarn.draw(brush);
     brush.restore();
 }

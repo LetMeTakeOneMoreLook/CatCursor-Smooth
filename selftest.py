@@ -842,10 +842,10 @@ def test_version_and_startup() -> None:
 
     import host
 
-    check("version: APP_VERSION is 2.8.1226", host.APP_VERSION == "2.8.1226", host.APP_VERSION)
+    check("version: APP_VERSION is 2.8.1227", host.APP_VERSION == "2.8.1227", host.APP_VERSION)
     vi = Path(__file__).resolve().parent / "version_info.txt"
     text = vi.read_text(encoding="utf-8") if vi.exists() else ""
-    check("version: version_info.txt carries 2.8.1226", "2.8.1226" in text, str(vi))
+    check("version: version_info.txt carries 2.8.1227", "2.8.1227" in text, str(vi))
     m = re.search(r"filevers=\((\d+),\s*(\d+),\s*(\d+),\s*(\d+)\)", text)
     check("version: filevers matches APP_VERSION",
           bool(m) and ".".join(m.groups()[:3]) == host.APP_VERSION,
@@ -964,6 +964,88 @@ def test_version_and_startup() -> None:
             host.SETTINGS = saved_settings
 
 
+def test_yarn_chase() -> None:
+    """Thrown yarn ball: the cat runs after it, then returns to the pointer once it fades."""
+    print(chr(10) + "=== yarn chase ===", flush=True)
+    dt = 1000.0 / 120.0
+    e = CatEngine(2560, 1440)
+    e.set_preset("smooth")
+    t = 1000.0
+    x, y = 600.0, 700.0
+    px = py = 0.0
+    for _ in range(120):
+        t += dt
+        e.write_frame(t, [(x, y, "black", 0.78)])
+        px, py, _ = e.read_frame()
+
+    # Grip the ball and drag it right at a steady running pace, then release.
+    t += dt
+    e.write_frame(t, [(x, y, "black", 0.78, "drag")])
+    px, py, _ = e.read_frame()
+    grips = []
+    for _ in range(40):
+        x += 5
+        t += dt
+        e.write_frame(t, [(x, y, "black", 0.78)])
+        px, py, _ = e.read_frame()
+        st = e.state()
+        grips.append(st.get("grip") or 0)
+    check("yarn chase: ball is held before release and not chased yet",
+          bool(st.get("held")) and bool(st.get("yarn")) and st.get("yarnRun") is None,
+          f"held={st.get('held')} yarnRun={st.get('yarnRun')}")
+    relx, rely = x, y
+    cat_at_release = px
+
+    t += dt
+    e.write_frame(t, [(x, y, "black", 0.78, "drop")])
+    px, py, _ = e.read_frame()
+    lx, ly = px, py
+    phases = []
+    max_step = max_ret_step = 0.0
+    max_x = px
+    return_at = None
+    return_yarn_was_gone = False
+    final = None
+    for i in range(420):                      # 3.5 s at 120 fps
+        t += dt
+        e.write_frame(t, [])
+        px, py, _ = e.read_frame()
+        st = e.state()
+        yr = st.get("yarnRun")
+        phase = yr.get("phase") if yr else None
+        if i == 0 or phase != phases[-1]:
+            phases.append(phase)
+        if phase and not return_yarn_was_gone and phase == "return":
+            return_at = (i + 1) * dt / 1000.0
+            return_yarn_was_gone = st.get("yarn") is False
+        step = ((px - lx) ** 2 + (py - ly) ** 2) ** 0.5
+        max_step = max(max_step, step)
+        if phase == "return":
+            max_ret_step = max(max_ret_step, step)
+        lx, ly = px, py
+        max_x = max(max_x, px)
+        if return_at is not None and yr is None and st.get("gait") in ("idle", "sit", "sleep"):
+            final = (px, py, st.get("gait"))
+            break
+    check("yarn chase: cat runs out after the thrown ball",
+          max_x > relx + 120 and max_x > cat_at_release + 220,
+          f"release_cat={cat_at_release:.0f} pointer={relx:.0f} max_cat={max_x:.0f}")
+    check("yarn chase: chase starts on release and lasts until the 900 ms fade ends",
+          phases[0] == "chase" and return_at is not None and 0.85 <= return_at <= 1.05,
+          f"phases={phases} return_at={return_at}")
+    check("yarn chase: return starts only after the ball has faded out",
+          return_yarn_was_gone, str(return_yarn_was_gone))
+    check("yarn chase: follows the ball and returns smoothly, no pointer-jump dash",
+          max_step < 12.0 and max_ret_step < 12.0,
+          f"max_step={max_step:.1f} max_return_step={max_ret_step:.1f}")
+    st = e.state()
+    check("yarn chase: cat comes back to the pointer and resumes normal idle",
+          final is not None and abs(final[0] - relx) < 60 and abs(final[1] - rely) < 60
+          and st.get("yarnRun") is None and st.get("yarn") is False,
+          f"final={final} pointer=({relx:.0f},{rely:.0f}) phases={phases}")
+    e.close()
+
+
 def main() -> int:
     app = QApplication(sys.argv)
     app.setQuitOnLastWindowClosed(False)
@@ -973,6 +1055,7 @@ def main() -> int:
     for preset in ("smooth", "balanced", "original", "leisurely", "lazy"):
         run_preset(preset, app, expect_run=preset != "lazy")
     test_preset_feel(app)
+    test_yarn_chase()
     test_idle_ritual(app)
     test_game_mode(app)
     test_coats(app)

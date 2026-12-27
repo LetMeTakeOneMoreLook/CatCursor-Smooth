@@ -37,7 +37,7 @@ SETTINGS = DATA / "settings.json"
 ICON = ROOT / "app.ico"
 
 APP_NAME = "丝滑猫猫光标"
-APP_VERSION = "2.8.1226"
+APP_VERSION = "2.8.1227"
 
 # Auto-start lives in the per-user Run key (no admin rights required).
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"

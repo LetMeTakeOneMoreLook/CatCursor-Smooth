@@ -8,7 +8,7 @@
 
 在 [SpaceX-Vision/CatCursor](https://github.com/SpaceX-Vision/CatCursor) 的原版猫猫美术与动画之上，用 **Node(V8) 跑原版 `cat.js` / `yarn.js` → Canvas 2D 指令桥 → Qt QPainter → 分层透明窗口** 重写了渲染管线：没有 WebView2 / Chromium，常驻内存约 200 MB、稳定 120 fps，鼠标停下时猫会坐下勾红点、扭头看你、再趴下睡着。
 
-> 版本：**2.8.1226** · 平台：Windows 10 2004+ / Windows 11 x64 · 许可：MIT（见文末致谢）
+> 版本：**2.8.1227** · 平台：Windows 10 2004+ / Windows 11 x64 · 许可：MIT（见文末致谢）
 
 ## 功能
 
@@ -18,7 +18,7 @@
 - **三档大小**：小 / 中 / 大（55 / 78 / 116）。
 - **5 种手感**：匀速丝滑、柔顺跟手、原版扑跃、悠闲漫步、树懒散步（`smooth.js` 只调 `CatController.TUNE`，不改原版动作）。
 - **帧率**：60 / 90 / 120 / 144 / 240 可选。
-- **闲置仪式**：鼠标停稳后猫坐下 → 右爪勾两下红点 → 坐一会儿 → 扭头看玩家 → 趴下睡觉；动鼠标即醒。拖动时毛线球在猫爪上，松手甩出、滚动淡出。
+- **闲置仪式**：鼠标停稳后猫坐下 → 右爪勾两下红点 → 坐一会儿 → 扭头看玩家 → 趴下睡觉；动鼠标即醒。拖动时毛线球在猫爪上，松手甩出后猫猫会追着毛线球跑出去；毛线球滚动消隐后，猫再跑回鼠标旁。
 - **激光点颜色**：红（原版）/ 橙 / 黄 / 翠绿 / 青 / 蓝 / 紫 / 粉 8 个预设，或「自定义颜色…」任意取色（系统取色器）。红点中心即点击热点。
 - 双击托盘图标可暂停并恢复系统箭头；退出/异常退出都会还原系统指针（带看门狗进程自动重启渲染 worker）。
 
@@ -58,13 +58,13 @@ python host.py
 ```bat
 pip install pyinstaller
 build.bat
-:: 产物在 release24\CatCursorSmooth\，自带 node.exe，双击 CatCursorSmooth.exe 即可
+:: 产物在 release31\CatCursorSmooth\，自带 node.exe，双击 CatCursorSmooth.exe 即可
 ```
 
 ### 托盘菜单
 
 ```
-丝滑猫猫光标 v2.8.1226
+丝滑猫猫光标 v2.8.1227
 猫猫品种        ▸ 黑猫 / 橘猫 / 狸花猫 / 美短银虎斑 / 英短蓝猫 / 白猫 / 暹罗猫 / 金渐层
 小 / 中 / 大
 匀速丝滑 / 柔顺跟手 / 原版扑跃 / 悠闲漫步 / 树懒散步
@@ -111,7 +111,7 @@ build.bat
 | `host.py` | 托盘应用主体：菜单/设置、主循环、游戏模式状态机、睡大觉拖拽、激光光标图标生成与换色 |
 | `engine.py` | 渲染 worker 管理：Node 子进程协议（流水线写帧 / 读帧）、`start_nap` / `end_nap` / `queue_command` |
 | `node_bridge.js` | Node 侧运行时：伪装 DOM/Canvas 2D，调用原版 `cat.js` / `yarn.js` + 扩展层，输出紧凑帧数据与多边形哈希缓存 |
-| `driver.js` | 驱动扩展：运动学手感、闲置仪式（坐/勾爪/看玩家/睡觉）、睡大觉模式（跑位/拖拽偏移） |
+| `driver.js` | 驱动扩展：运动学手感、闲置仪式（坐/勾爪/看玩家/睡觉）、睡大觉模式（跑位/拖拽偏移）、毛线球追逐与回位 |
 | `smooth.js` / `coats.js` | 手感参数覆盖、额外毛色注册 |
 | `canvas_bridge.py` | Canvas 2D 指令 → QPainter 回放（含多边形指令缓存） |
 | `overlay.py` | Win32 分层透明覆盖层（静止全屏 + 脏区提交 `UpdateLayeredWindowIndirect`）与 `HitWindow`（睡猫拖拽命中窗） |
@@ -123,7 +123,7 @@ build.bat
 ## 测试
 
 ```bat
-python selftest.py        :: 自检：渲染管线、5 种手感、仪式、换装、游戏识别、游戏模式、激光点颜色（不碰真实系统指针）
+python selftest.py        :: 自检：渲染管线、5 种手感、仪式、毛线球追逐回位、换装、游戏识别、游戏模式、激光点颜色（不碰真实系统指针）
 python ball_e2e.py        :: 毛线球扔出后独立图层绘制与淡出
 python game_e2e.py        :: 游戏模式集成测试（开发版 host.py）
 python game_e2e.py --exe  :: 同上，针对打包版 CatCursorSmooth-Fixed\CatCursorSmooth.exe

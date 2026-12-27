@@ -198,6 +198,7 @@ rl.on('line', line => {
           rootYaw: p && p.pose ? +p.pose.root.yaw.toFixed(3) : null,
           ritual: (typeof window !== 'undefined' && window.__ritual) ? window.__ritual : null,
           nap: (typeof window !== 'undefined' && window.__nap) ? window.__nap : null,
+          yarnRun: (typeof window !== 'undefined' && window.__yarnRun) ? window.__yarnRun : null,
           x: p ? +p.x.toFixed(1) : null,
           y: p ? +p.y.toFixed(1) : null,
           held: (typeof held !== 'undefined') ? held : null,
