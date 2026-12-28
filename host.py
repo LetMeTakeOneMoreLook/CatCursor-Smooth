@@ -21,6 +21,10 @@ from PyQt6.QtCore import Qt, QRect, QRectF, QTimer
 from PyQt6.QtGui import QAction, QActionGroup, QBrush, QColor, QIcon, QImage, QPainter, QPixmap, QRegion
 from PyQt6.QtWidgets import QApplication, QColorDialog, QMenu, QSystemTrayIcon, QWidget
 
+# Must run before importing win32_cursor / overlay names below: it patches
+# them to use the full virtual desktop (multi-monitor) coordinate space.
+from multimonitor_patch import VIRTUAL_DESKTOP  # noqa: E402
+
 from win32_cursor import (  # noqa: E402
     MouseHook, begin_high_res_timer, enable_dpi_awareness, end_high_res_timer,
     get_cursor_pos, is_button_down, kernel32, restore_system_cursors,
@@ -37,7 +41,7 @@ SETTINGS = DATA / "settings.json"
 ICON = ROOT / "app.ico"
 
 APP_NAME = "丝滑猫猫光标"
-APP_VERSION = "2.8.1227"
+APP_VERSION = "2.9.1228"
 
 # Auto-start lives in the per-user Run key (no admin rights required).
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
@@ -322,7 +326,7 @@ class SmoothCat(QWidget):
         self.pending: list[tuple] = []
         self.layer: QImage | None = None
         self.hook = MouseHook()
-        screen = QApplication.primaryScreen().geometry()
+        screen = VIRTUAL_DESKTOP
         self.engine = CatEngine(screen.width(), screen.height(), on_status=self.on_status)
         self.engine.set_preset(self.preset)
 
@@ -1105,7 +1109,7 @@ class SmoothCat(QWidget):
         except Exception:
             pass
         try:
-            screen = QApplication.primaryScreen().geometry()
+            screen = VIRTUAL_DESKTOP
             self.engine = CatEngine(screen.width(), screen.height(), on_status=self.on_status)
             self.engine.set_preset(self.preset)
             self.previous = None

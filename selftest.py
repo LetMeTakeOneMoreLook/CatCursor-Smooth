@@ -833,6 +833,62 @@ def test_game_mode(qapp: QApplication) -> None:
         host.get_cursor_pos, host.is_button_down = saved_pos, saved_btn
 
 
+def test_multimonitor() -> None:
+    """Multi-monitor: everything is translated on the virtual desktop coordinate space."""
+    print("\n=== multi-monitor ===", flush=True)
+    from types import SimpleNamespace
+    import ctypes as _ct
+    import multimonitor_patch as mm
+    import overlay as ov
+    import win32_cursor as wc
+    import host
+
+    u = _ct.windll.user32
+    vx, vy = u.GetSystemMetrics(76), u.GetSystemMetrics(77)
+    vw, vh = u.GetSystemMetrics(78), u.GetSystemMetrics(79)
+    desk = host.VIRTUAL_DESKTOP
+    check("multimonitor: host virtual desktop matches GetSystemMetrics",
+          desk.x() == vx and desk.y() == vy
+          and desk.width() == vw and desk.height() == vh,
+          f"rect=({desk.x()},{desk.y()} {desk.width()}x{desk.height()}) api=({vx},{vy} {vw}x{vh})")
+
+    check("multimonitor: host bound the patched callables",
+          host.get_cursor_pos is mm._mm_get_cursor_pos
+          and ov.ScreenOverlay.__init__ is mm._mm_overlay_init
+          and ov.HitWindow.show_at is mm._mm_show_at
+          and wc.MouseHook.drain is mm._mm_drain,
+          "get_cursor_pos/show_at/ScreenOverlay.__init__/drain")
+
+    saved = (mm._MM_VX, mm._MM_VY, mm._mm_orig_get_cursor_pos,
+             mm._mm_orig_show_at, mm._mm_orig_drain, mm._mm_orig_ov_init)
+    try:
+        mm._MM_VX, mm._MM_VY = -1920, -200
+        mm._mm_orig_get_cursor_pos = lambda: (-1720, 50)
+        check("multimonitor: cursor on a left/above monitor maps into desktop space",
+              mm._mm_get_cursor_pos() == (200, 250), str(mm._mm_get_cursor_pos()))
+
+        mm._mm_orig_drain = lambda self: iter([("move", -1720, 50, 0), ("wheel", -1900, -150, 120)])
+        events = list(mm._mm_drain(object()))
+        check("multimonitor: hook events are shifted by the virtual origin",
+              events == [("move", 200, 250, 0), ("wheel", 20, 50, 120)], str(events))
+
+        calls = []
+        mm._mm_orig_show_at = lambda self, left, top, w, h: calls.append((left, top, w, h))
+        mm._mm_show_at(None, 100, 50, 300, 200)
+        check("multimonitor: hit window is placed back in real desktop coordinates",
+              calls == [(100 - 1920, 50 - 200, 300, 200)], str(calls))
+
+        fake = SimpleNamespace(_pt_dst=SimpleNamespace(x=0, y=0), hwnd=0)
+        mm._mm_orig_ov_init = lambda self, w, h, on_close=None: None
+        mm._mm_overlay_init(fake, 3840, 1080)
+        check("multimonitor: overlay DIB destination starts at the virtual origin",
+              (fake._pt_dst.x, fake._pt_dst.y) == (-1920, -200),
+              f"pt_dst=({fake._pt_dst.x},{fake._pt_dst.y})")
+    finally:
+        (mm._MM_VX, mm._MM_VY, mm._mm_orig_get_cursor_pos,
+         mm._mm_orig_show_at, mm._mm_orig_drain, mm._mm_orig_ov_init) = saved
+
+
 def test_version_and_startup() -> None:
     """Version constant, exe metadata source, and the Run-key auto-start toggle."""
     print("\n=== version & auto-start ===", flush=True)
@@ -842,10 +898,10 @@ def test_version_and_startup() -> None:
 
     import host
 
-    check("version: APP_VERSION is 2.8.1227", host.APP_VERSION == "2.8.1227", host.APP_VERSION)
+    check("version: APP_VERSION is 2.9.1228", host.APP_VERSION == "2.9.1228", host.APP_VERSION)
     vi = Path(__file__).resolve().parent / "version_info.txt"
     text = vi.read_text(encoding="utf-8") if vi.exists() else ""
-    check("version: version_info.txt carries 2.8.1227", "2.8.1227" in text, str(vi))
+    check("version: version_info.txt carries 2.9.1228", "2.9.1228" in text, str(vi))
     m = re.search(r"filevers=\((\d+),\s*(\d+),\s*(\d+),\s*(\d+)\)", text)
     check("version: filevers matches APP_VERSION",
           bool(m) and ".".join(m.groups()[:3]) == host.APP_VERSION,
@@ -1051,6 +1107,7 @@ def main() -> int:
     app.setQuitOnLastWindowClosed(False)
     test_button_poll()
     test_version_and_startup()
+    test_multimonitor()
     test_game_detect(app)
     for preset in ("smooth", "balanced", "original", "leisurely", "lazy"):
         run_preset(preset, app, expect_run=preset != "lazy")

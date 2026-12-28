@@ -8,7 +8,7 @@
 
 在 [SpaceX-Vision/CatCursor](https://github.com/SpaceX-Vision/CatCursor) 的原版猫猫美术与动画之上，用 **Node(V8) 跑原版 `cat.js` / `yarn.js` → Canvas 2D 指令桥 → Qt QPainter → 分层透明窗口** 重写了渲染管线：没有 WebView2 / Chromium，常驻内存约 200 MB、稳定 120 fps，鼠标停下时猫会坐下勾红点、扭头看你、再趴下睡着。
 
-> 版本：**2.8.1227** · 平台：Windows 10 2004+ / Windows 11 x64 · 许可：MIT（见文末致谢）
+> 版本：**2.9.1228** · 平台：Windows 10 2004+ / Windows 11 x64 · 许可：MIT（见文末致谢）
 
 ## 功能
 
@@ -18,6 +18,7 @@
 - **三档大小**：小 / 中 / 大（55 / 78 / 116）。
 - **5 种手感**：匀速丝滑、柔顺跟手、原版扑跃、悠闲漫步、树懒散步（`smooth.js` 只调 `CatController.TUNE`，不改原版动作）。
 - **帧率**：60 / 90 / 120 / 144 / 240 可选。
+- **多屏支持**：覆盖层与坐标系统一整块虚拟桌面（所有显示器），猫猫和激光点可以跨屏自由跑动；副屏在主屏左侧或上方（负坐标）也能正常工作。
 - **闲置仪式**：鼠标停稳后猫坐下 → 右爪勾两下红点 → 坐一会儿 → 扭头看玩家 → 趴下睡觉；动鼠标即醒。拖动时毛线球在猫爪上，松手甩出后猫猫会追着毛线球跑出去；毛线球滚动消隐后，猫再跑回鼠标旁。
 - **激光点颜色**：红（原版）/ 橙 / 黄 / 翠绿 / 青 / 蓝 / 紫 / 粉 8 个预设，或「自定义颜色…」任意取色（系统取色器）。红点中心即点击热点。
 - 双击托盘图标可暂停并恢复系统箭头；退出/异常退出都会还原系统指针（带看门狗进程自动重启渲染 worker）。
@@ -58,13 +59,13 @@ python host.py
 ```bat
 pip install pyinstaller
 build.bat
-:: 产物在 release31\CatCursorSmooth\，自带 node.exe，双击 CatCursorSmooth.exe 即可
+:: 产物在 release32\CatCursorSmooth\，自带 node.exe，双击 CatCursorSmooth.exe 即可
 ```
 
 ### 托盘菜单
 
 ```
-丝滑猫猫光标 v2.8.1227
+丝滑猫猫光标 v2.9.1228
 猫猫品种        ▸ 黑猫 / 橘猫 / 狸花猫 / 美短银虎斑 / 英短蓝猫 / 白猫 / 暹罗猫 / 金渐层
 小 / 中 / 大
 匀速丝滑 / 柔顺跟手 / 原版扑跃 / 悠闲漫步 / 树懒散步
@@ -116,6 +117,7 @@ build.bat
 | `canvas_bridge.py` | Canvas 2D 指令 → QPainter 回放（含多边形指令缓存） |
 | `overlay.py` | Win32 分层透明覆盖层（静止全屏 + 脏区提交 `UpdateLayeredWindowIndirect`）与 `HitWindow`（睡猫拖拽命中窗） |
 | `win32_cursor.py` | 系统指针替换/还原、鼠标钩子、低分辨率定时器、看门狗 |
+| `multimonitor_patch.py` | 多屏支持：把覆盖层、命中窗、指针与鼠标事件统一到虚拟桌面坐标系 |
 | `game_detect.py` | 纯只读的「前台是不是游戏」检测器 |
 | `cat.js` / `yarn.js` / `app.ico` | 原版 CatCursor 美术与物理（MIT，来自上游） |
 | `build.bat` / `version_info.txt` | PyInstaller 打包脚本与 Windows 版本资源 |
